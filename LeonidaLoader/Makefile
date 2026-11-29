@@ -5,14 +5,13 @@ include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 # The SDK wrappers need an llvm-config whose --bindir holds clang AND ld.lld
 # (on macOS: llvm@22 + lld@22 symlinked into one dir; pass LLVM_CONFIG=<that dir>/llvm-config).
 
-# Menu image to embed: the original by default, or ../LeonidaMenu/LeonidaMenu.elf after building it.
-MENU_ELF ?= ../raw/LeonidaMenu.elf
+# Menu image to embed: the rebuilt menu (build LeonidaMenu first) by default, or
+# MENU_ELF=../raw/LeonidaMenu.elf for the original image.
+MENU_ELF ?= ../LeonidaMenu/LeonidaMenu.elf
 
 # The visual-patch site table is shared with the menu (LeonidaMenu/src/visual_sites.h); the loader
-# unlocks the pages it names.  Out-of-tree builds (e.g. a copy in /tmp) fall back to the checkout
-# this Makefile was copied from, since only ../LeonidaMenu/src exists inside that checkout.
-LEONIDA_SRC_FALLBACK := /Users/bizkut/Downloads/PS5/LeonidaLoader/GTA VI Menu LeonidaLoader/decompiled/LeonidaMenu/src
-LEONIDA_SRC ?= $(if $(wildcard ../LeonidaMenu/src/visual_sites.h),../LeonidaMenu/src,$(LEONIDA_SRC_FALLBACK))
+# unlocks the pages it names.  Out-of-tree builds pass LEONIDA_SRC=<checkout>/LeonidaMenu/src.
+LEONIDA_SRC ?= ../LeonidaMenu/src
 
 CFLAGS := -std=gnu17 -O2 -Wall -Ibuild -I"$(LEONIDA_SRC)"
 
