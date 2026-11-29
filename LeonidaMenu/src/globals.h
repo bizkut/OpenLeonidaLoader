@@ -149,7 +149,7 @@ extern int32_t g_tpReq;
 extern bool g_tpHasSaved;
 extern int32_t g_tpSeat;
 extern int32_t g_tpPlace;
-extern int32_t g_mdlReq;
+extern volatile int32_t g_mdlReq;
 extern ModelState g_mdl;
 extern int32_t g_mdlIdx;
 extern ModelResult g_mdlRes;
@@ -195,6 +195,11 @@ static inline __attribute__((always_inline)) PreviewState* preview_get(void)
 	}
 	return state;
 }
+extern int32_t g_ncReq;
+extern int32_t g_visVignette;
+extern int32_t g_visDarkEdges;
+extern int32_t g_visDof;
+extern int32_t g_visLensFlare;
 extern int32_t g_nfReq;
 extern int32_t g_wFlood;
 extern int32_t g_wLook;

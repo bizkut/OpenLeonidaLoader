@@ -8,13 +8,29 @@ include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 # Menu image to embed: the original by default, or ../LeonidaMenu/LeonidaMenu.elf after building it.
 MENU_ELF ?= ../raw/LeonidaMenu.elf
 
-CFLAGS := -std=gnu17 -O2 -Wall -Ibuild
+# The visual-patch site table is shared with the menu (LeonidaMenu/src/visual_sites.h); the loader
+# unlocks the pages it names.  Out-of-tree builds (e.g. a copy in /tmp) fall back to the checkout
+# this Makefile was copied from, since only ../LeonidaMenu/src exists inside that checkout.
+LEONIDA_SRC_FALLBACK := /Users/bizkut/Downloads/PS5/LeonidaLoader/GTA VI Menu LeonidaLoader/decompiled/LeonidaMenu/src
+LEONIDA_SRC ?= $(if $(wildcard ../LeonidaMenu/src/visual_sites.h),../LeonidaMenu/src,$(LEONIDA_SRC_FALLBACK))
+
+CFLAGS := -std=gnu17 -O2 -Wall -Ibuild -I"$(LEONIDA_SRC)"
 
 all: LeonidaLoader.elf
 
-build/menu_syms.h: $(MENU_ELF) gen_menu_syms.sh
+# MENU_SYM_<name> offsets of the menu symbols the loader patches/hooks.  The original loader has
+# them as constants (0xcc130, 0x10170, ...); they are the menu ELF's symbol values.  Generated here
+# rather than by a helper script so an out-of-tree build (Makefile + source/ + menu.elf only) works.
+MENU_SYMS := g_orig g_args g_fnGettimeofday g_fnUtcToLocal g_acq_orig pad_hook acq_hook script_hook
+
+build/menu_syms.h: $(MENU_ELF)
 	@mkdir -p build
-	NM=$(NM) ./gen_menu_syms.sh $(MENU_ELF) > $@
+	@{ echo "/* generated from $(MENU_ELF) */"; echo "#pragma once"; \
+	   for s in $(MENU_SYMS); do \
+	       v=`$(NM) $(MENU_ELF) | awk -v s=$$s '$$3 == s { print $$1 }'`; \
+	       [ -n "$$v" ] || { echo "missing symbol $$s in $(MENU_ELF)" >&2; exit 1; }; \
+	       echo "#define MENU_SYM_$$s 0x$${v}ul"; \
+	   done; } > $@
 
 LeonidaLoader.elf: source/main.c source/menu_blob.S build/menu_syms.h $(MENU_ELF)
 	$(CC) $(CFLAGS) -DMENU_ELF='"$(abspath $(MENU_ELF))"' -o $@ source/main.c source/menu_blob.S -lkernel_sys

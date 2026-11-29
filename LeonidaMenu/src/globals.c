@@ -64,11 +64,22 @@ int32_t g_tpReq;
 bool g_tpHasSaved;
 int32_t g_tpSeat;
 int32_t g_tpPlace;
-int32_t g_mdlReq;
+/* Model-change request, 1 = become the other protagonist, 2 = use kModels[g_mdlIdx],
+ * 3 = spawn the selected model ahead of the camera. The original keeps it as a plain
+ * 4-byte slot because the pad, the loader and the debug probe all write it. volatile
+ * keeps LTO from proving the only store is the pad's constant 2, which would delete the
+ * 1/3 paths and shrink the slot to a one-byte boolean (the guard then tests bit 0, so a
+ * request of 2 written from outside is ignored). */
+volatile int32_t g_mdlReq;
 ModelState g_mdl;
 int32_t g_mdlIdx;
 ModelResult g_mdlRes;
 int32_t g_ofReq;
+int32_t g_ncReq;
+int32_t g_visVignette;
+int32_t g_visDarkEdges;
+int32_t g_visDof;
+int32_t g_visLensFlare;
 int32_t g_wdReq;
 int32_t g_wdVar;
 int32_t g_wvScan;

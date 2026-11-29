@@ -154,6 +154,7 @@ void run_action(const MenuItem* item)
 	case 27: g_vWash = 1; return;
 	case 28: g_vcReq = (int32_t)g_wdItems[item->arg]; return;
 	case 29: g_rgbReq = 1; return;
+	case 30: g_ncReq = 1; return;
 	default: sound_hash(0x45021b6f); return;
 	}
 }

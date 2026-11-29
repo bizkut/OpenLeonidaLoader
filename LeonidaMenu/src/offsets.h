@@ -174,9 +174,53 @@
 #define UI_SLIDER_KNOB_INNER_ADDRESS UINT64_C(0x9200002660)
 #define UI_SCROLL_BAR_ADDRESS UINT64_C(0x9200002870)
 
+/* ---- No clothing (VI-Patch "No clothing" v1.1) --------------------- */
+
+/* The lock object every PLAYER_PED_ID-style handler loads into rdi, and the
+ * generic acquire/release pair that operates on it. */
+#define GAME_SCRIPT_LOCK UINT64_C(0x0eab6f10)
+#define GAME_LOCK UINT64_C(0x00401050)   /* (void *lock_object) acquire */
+#define GAME_UNLOCK UINT64_C(0x00401000) /* (void *lock_object) release */
+
+/* Pad state array: four 0x5c0-byte pads, +0x30 held bits, +0x34 latched
+ * (already consumed) bits.  D-pad Down = 0x4000, R3 = 0x0400. */
+#define GAME_PAD_STATE UINT64_C(0x0e463630)
+#define GAME_PAD_STRIDE 0x5c0u
+
+/* Streaming asset registry: 64-bit asset name -> 22-bit streaming slot, and
+ * the request builder that appends a typed dependency to it. */
+#define GAME_ASSET_LOOKUP UINT64_C(0x031509d0)
+#define GAME_ASSET_REQUEST UINT64_C(0x01d08520)
+
+/* Appearance requests: the 0x80-byte slot table (GAME_APPEARANCE_SLOTS) with
+ * its entry count four bytes before the table, its lock, and the engine bodies
+ * behind the appearance natives.  (GAME_APPEARANCE_COUNT/ITEMS are per-slot
+ * fields at +0x4c/+0x50, not this count.) */
+#define GAME_APPEARANCE_LOCK UINT64_C(0x0b4f8b50)
+#define GAME_APPEARANCE_SLOT_COUNT UINT64_C(0x0b50656c)
+#define GAME_APPEARANCE_ALLOC UINT64_C(0x02da9870)    /* (&handle, &shared, kind) */
+#define GAME_APPEARANCE_FILL UINT64_C(0x02dac4b0)     /* (ped, handle, mode) 0 = body only, 2 = full outfit */
+#define GAME_APPEARANCE_SET_ITEM UINT64_C(0x060349e0) /* (&{item, variant}, handle, 0, 0) */
+#define GAME_APPEARANCE_FREE UINT64_C(0x02dabd90)
+#define GAME_APPEARANCE_APPLY UINT64_C(0x06048470) /* (handle, 1, two callback contexts, four callbacks, noops) */
+#define GAME_REQUEST_BUSY UINT64_C(0x03b764f0)     /* (token, type) -> resource still loading */
+#define GAME_APPEARANCE_CB_PED UINT64_C(0x080b09d0)    /* load callback reading the ped handle */
+#define GAME_APPEARANCE_CB_COPY8 UINT64_C(0x049ec6e0)  /* copy an eight-byte handle */
+#define GAME_APPEARANCE_CB_NOOP UINT64_C(0x004012d0)   /* empty callback */
+#define GAME_APPEARANCE_CB_COMMIT UINT64_C(0x080af3b0) /* submit the applied request */
+#define GAME_APPEARANCE_CB_COPY4 UINT64_C(0x00896e40)  /* copy a four-byte handle */
+#define GAME_HASH_LOOKUP UINT64_C(0x03c0a220)          /* (table, hash) -> entry */
+#define GAME_MANDY_OUTFIT UINT64_C(0x0e95fb70)         /* table pointer for outfit 0x8241e9c0 */
+
 /* ---- data constants (hashes, not addresses) ----------------------- */
 
 #define GAME_WARDROBE_BASE_VARIANT UINT64_C(0x44e21c90) /* "base" variant hash */
+#define GAME_CPED_TYPE_HASH UINT64_C(0x94821659)        /* joaat("CPed") for the ped vtable test */
+#define GAME_MANDY_MODEL_HASH UINT64_C(0xd7c0cdff)      /* cs_mandy model hash */
+#define GAME_MANDY_CHARACTER_ID UINT64_C(0x95460bfdb3907738) /* cs_mandy 64-bit asset name */
+#define GAME_MANDY_STREAM_HASH UINT64_C(0xefe7506b)     /* appearance entry added to the stream request */
+#define GAME_MANDY_OUTFIT_HASH UINT64_C(0x8241e9c0)     /* Mandy's default outfit item */
+#define GAME_NC_BODY_ITEM UINT64_C(0xde172cc1)          /* body drawable used by the strip path */
 
 /* ---- preview sprite dictionary ------------------------------------ */
 

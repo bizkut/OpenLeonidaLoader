@@ -92,8 +92,8 @@ void anim_make(void* movie, void* state, uint32_t index)
 		UiValue* loader = (UiValue*)(s + 0xdc0 + off);
 		UiValue url;
 		ui_value(&url, 6, (uintptr_t)definition->url);
-		/* The request and loader slots start as an entirely cleared value. */
-		const UiValue empty = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT32_MAX, UINT32_MAX, 0, 0};
+		/* The request and loader slots start as the empty value. */
+		const UiValue empty = {UINT64_MAX, UINT64_MAX, 0, 0, 0, 0, 0}; /* 0x19a12: vpcmpeqd xmm, upper half zero */
 		*request = empty;
 		*loader = empty;
 		if (!UI_CREATE(movie, request, "flash.net.URLRequest", &url, 1, 0)) return;

@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "menu_syms.h" /* MENU_SYM_* offsets of the embedded menu image (generated from its symtab) */
+#include "visual_sites.h" /* LeonidaMenu/src: eboot pages the menu writes for its post-effect toggles */
 
 #define LOG_PATH "/data/leonida_loader.log"
 
@@ -163,12 +164,15 @@ static void dbg_write(int pid, uint64_t addr, const void *buf, int len)
 }
 
 // 0x9520
-static void dbg_protect(int pid, uint64_t addr, uint32_t len)
+// Returns false when the request failed or the kernel refused the mprotect; the original discards
+// the status and returns nothing (callers there ignore it).
+static bool dbg_protect(int pid, uint64_t addr, uint32_t len)
 {
 	struct cmd_proc_protect_packet pp = {pid, addr, len, 7 /* rwx */};
-	if (!send_cmd(CMD_PROC_PROTECT, &pp, sizeof(pp))) return;
+	if (!send_cmd(CMD_PROC_PROTECT, &pp, sizeof(pp))) return false;
 	uint32_t status;
-	recv_all(&status, sizeof(status));
+	if (!recv_all(&status, sizeof(status))) return false;
+	return status == CMD_SUCCESS;
 }
 
 // 0x93d0
@@ -285,7 +289,9 @@ struct control_init {
 	uint64_t orig_acquire;  /* +0x38 GAME_ONACQUIRE_ORIG */
 	uint8_t pad40[0xc0];    /* +0x40 probe area, used by the menu at run time */
 	uint64_t hud;           /* +0x100 find_hud() */
-	uint8_t pad108[0x118];
+	uint32_t pad_status;    /* +0x108 written by the menu at run time */
+	uint32_t visual_magic;  /* +0x10c LEONIDA_VISUAL_MAGIC once the visual_sites pages are writable */
+	uint8_t pad110[0x110];
 };
 _Static_assert(sizeof(struct control_init) == 0x220, "control block");
 
@@ -353,8 +359,22 @@ int main(void)
 		LOG("trampoline out of rel32 reach");
 		return 5;
 	}
-	dbg_protect(PID, image, image_size);
-	dbg_protect(PID, tramp, 0x4000);
+	(void)dbg_protect(PID, image, image_size);
+	(void)dbg_protect(PID, tramp, 0x4000);
+
+	/* Unlock the eboot text pages holding the menu's post-effect toggle sites (visual_sites.h), one
+	   16 KiB protect per distinct page.  The menu writes them only when visual_magic below is set. */
+	uint32_t visual_pages = 0, visual_failed = 0;
+	for (uint32_t i = 0; i < VISUAL_SITE_COUNT; ++i) {
+		uint64_t page = (GAME_IMAGE_BASE + visual_sites[i].offset) & ~(uint64_t)(VISUAL_PAGE_SIZE - 1);
+		bool seen = false;
+		for (uint32_t j = 0; j < i && !seen; ++j)
+			seen = ((GAME_IMAGE_BASE + visual_sites[j].offset) & ~(uint64_t)(VISUAL_PAGE_SIZE - 1)) == page;
+		if (seen) continue;
+		++visual_pages;
+		if (!dbg_protect(PID, page, VISUAL_PAGE_SIZE)) ++visual_failed;
+	}
+	if (visual_pages && !visual_failed) LOG("visual pages unlocked");
 
 	/* Build the image locally: copy PT_LOAD file contents, apply R_X86_64_RELATIVE relocations. */
 	uint8_t *local = calloc(1, image_size);
@@ -387,6 +407,7 @@ int main(void)
 	cb.orig_pad_cb = rd64(GAME_PAD_CALLBACK_SLOT);
 	cb.orig_acquire = GAME_ONACQUIRE_ORIG;
 	cb.hud = hud;
+	cb.visual_magic = visual_pages && !visual_failed ? LEONIDA_VISUAL_MAGIC : 0;
 	dbg_write(PID, CTRL_ADDR, &cb, sizeof(cb));
 
 	/* Menu globals the menu cannot resolve itself. */

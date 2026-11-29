@@ -1,8 +1,10 @@
 #include "globals.h"
 #include "natives.h"
+#include "noclothing.h"
 #include "runtime.h"
 #include "tables.h"
 #include "teleport.h"
+#include "visual.h"
 #include "offsets.h"
 
 // Inlined into script_hook at every tick site that queues a raw sound hash
@@ -232,6 +234,8 @@ void script_hook(void)
 	veh_item_tick();
 	veh_look_tick();
 	esp_tick();
+	noclothing_tick();
+	visual_tick();
 
 	if (g_args->probe_trigger == 1) run_probe(g_args);
 	if (g_reqUi) {

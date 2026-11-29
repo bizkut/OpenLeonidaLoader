@@ -74,8 +74,195 @@ MENUS = ('kMain', 'kDebug', 'kPreview', 'kNested', 'kTextures', 'kTeleport',
          'kMisc', 'kPostFx', 'kWater', 'kVehicle', 'kVehPaint')
 CHOICES = ('kQuality', 'kSeats', 'kEspCol', 'kWxWind', 'kWxClouds',
            'kWaterLook', 'kRgbZone', 'kWdSex', 'kPaintFam')
+
+# Tables whose rows hold byte offsets into one of the text blobs.  When a blob
+# is rebuilt with translations every such field is remapped by the generator;
+# the C code only ever adds these fields to the blob base, so it needs no
+# change.  Field indexes refer to the ROWS format tuple.
+BLOB_OFFSETS = {
+    'kPlaces': ((4, 'kPlaceText'), (7, 'kPlaceText')),
+    'kSecrets': ((4, 'kSecretText'), (7, 'kSecretText')),
+    'kWdWords': ((2, 'kWdText'),),
+    'kWdNames': ((2, 'kWdNameText'),),
+    'kOutfitNames': ((2, 'kOutfitNameText'),),
+    'kModels': ((0, 'kModelText'),),
+    'kPlaceCats': ((0, 'kPlaceText'),),
+    'kSecretCats': ((0, 'kSecretText'),),
+    'kModelCats': ((0, 'kModelText'),),
+    'kVehClass': ((2, 'kVehText'),),
+    'kVeh': ((4, 'kVehText'),),
+    'kVehCat': ((1, 'kVehCatNames'),),
+    'kWdCats': ((2, 'kWdText'),),
+    'kPostFxA': ((0, 'kPostFxText'),),
+    'kPostFxB': ((0, 'kPostFxText'),),
+    'kPostFxC': ((0, 'kPostFxText'),),
+    'kWdGroupOff': ((0, 'kWdText'),),
+}
+# The original menu ships Polish text in its blobs.  tools/translations_en.tsv
+# maps whole NUL-terminated strings (blob, original, english); the generator
+# rebuilds each blob in place and remaps every offset that indexes it.
+TRANSLATIONS = ROOT / 'tools/translations_en.tsv'
+POLISH_DIACRITICS = 'ąćęłńóśźżĄĆĘŁŃÓŚŹŻ'
+# Tokens that stay Polish even without diacritics; used to prove the
+# translation table is complete.
+POLISH_WORDS = re.compile(
+    r'\((widok|wrak|manekin|syrena|ulotka|boja|groby|walec|rz[eź]źba|posąg|'
+    r'skrzyn|książk|telefon|satelita|szkielet|obraz|renifer|sanie|trumna|'
+    r'puszka|kwiat|kula|łuk|ławka|chmura|bałwan|dłoń|głowa|dzwon|klatka|'
+    r'kratka|instalacja|huśtawka|bagażnik|nark|notes|plakat|znak|łódź|'
+    r'proteza|tajemnicze|wymiana|złota|brązow|zwykła|srebrna|żółta|biała|'
+    r'ciemno|jasno|niebieska|zielona|czerwona|bordowa|granatowa|fioletowa|'
+    r'pomarańczowa|różowa|morska|Mikołaj|duży|mały|wielk|z piasku)'
+    r'| - strażnik|młody|starszy|bezpański|Zwierzęta:|bohaterowie|'
+    r'Postacie|Przechodnie|Pracownicy|Opuszczone|Salony|Statki|Infrastruktura|'
+    r'Cmentarze|Osobliwości|Znalezione|Punkty|Apteki|Osiedla|Ładowarki|'
+    r'Straż pożarna|Służby|Policja|Gangi')
 CLANG = '/opt/homebrew/opt/llvm@22/bin/clang'
 OBJCOPY = '/opt/homebrew/opt/llvm@22/bin/llvm-objcopy'
+
+# ---------------------------------------------------------------------------
+# Menu extensions
+#
+# Rows appended to a menu table at generation time, for features this menu adds
+# on top of the original ELF.  They are the only data --verify deliberately
+# skips: the original rows are still compared byte-for-byte, the owning page's
+# kPages count is bumped by the number of appended rows, and the page table is
+# compared with only that count field patched.
+#
+# Each entry is a ready-to-emit MenuItem initializer (type, page, action, flags,
+# arg, label, value, min, max, step, reserved, names, text).
+# ---------------------------------------------------------------------------
+EXTENSIONS = {
+    'kPlayer': [
+        # Action row (type 0) -> pad.c run_action() case 30, which raises
+        # g_ncReq; the script thread performs the actual toggle.
+        '{0, 0, 30, 0, 0, "\\116\\157\\040\\143\\154\\157\\164\\150\\151\\156\\147", 0, 0, 0, 0, 0, 0, 0}',
+    ],
+    'kPostFx': [
+        # VI-Patch visual toggles: src/visual.c writes the eboot code these flip.
+        # Section header (type 6), then one type-2 toggle per patch (change() XORs *value).
+        '{6, 0, 0, 0, 0, "\\114\\145\\156\\163\\040\\046\\040\\163\\143\\162\\145\\145\\156", 0, 0, 0, 0, 0, 0, 0}',
+        '{2, 0, 0, 0, 0, "\\116\\157\\040\\166\\151\\147\\156\\145\\164\\164\\145", (int32_t *)&g_visVignette, 0, 0, 0, 0, 0, 0}',
+        '{2, 0, 0, 0, 0, "\\116\\157\\040\\144\\141\\162\\153\\040\\145\\144\\147\\145\\163", (int32_t *)&g_visDarkEdges, 0, 0, 0, 0, 0, 0}',
+        '{2, 0, 0, 0, 0, "\\116\\157\\040\\144\\145\\160\\164\\150\\040\\157\\146\\040\\146\\151\\145\\154\\144", (int32_t *)&g_visDof, 0, 0, 0, 0, 0, 0}',
+        '{2, 0, 0, 0, 0, "\\116\\157\\040\\154\\145\\156\\163\\040\\146\\154\\141\\162\\145", (int32_t *)&g_visLensFlare, 0, 0, 0, 0, 0, 0}',
+    ],
+}
+
+
+def relocation_map(data):
+    """address -> target for every R_X86_64_RELATIVE relocation."""
+    shoff = struct.unpack_from('<Q', data, 40)[0]
+    entsize, count = struct.unpack_from('<HH', data, 58)
+    sections = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * entsize)
+                for i in range(count)]
+    relocations = {}
+    for sec in sections:
+        if sec[1] == 4:
+            for pos in range(sec[4], sec[4] + sec[5], sec[9]):
+                address, info, target = struct.unpack_from('<QQq', data, pos)
+                if info == 8:
+                    relocations[address] = target
+    return relocations
+
+
+def page_index_of(symbols, relocations, table):
+    """Index of the kPages row whose items pointer is the given table."""
+    address, size, _ = symbols['kPages']
+    target = symbols[table][0]
+    for index in range(size // 16):
+        if relocations.get(address + index * 16) == target:
+            return index
+    raise ValueError(f'{table}: not referenced from kPages')
+
+
+def extension_pages(symbols, relocations):
+    """kPages row index -> number of appended rows for its table."""
+    return {page_index_of(symbols, relocations, name): len(rows) for name, rows in EXTENSIONS.items()}
+
+
+class BlobLayout:
+    """A rebuilt text blob plus the offset remap every indexing table needs."""
+
+    def __init__(self, name, data, remap, strings):
+        self.name = name
+        self.data = data            # rebuilt bytes (translations applied)
+        self.remap = remap          # original offset -> rebuilt offset
+        self.strings = strings      # original offset -> original bytes
+
+
+def load_translations():
+    """blob -> {original string: english string} from tools/translations_en.tsv."""
+    translations = {name: {} for name in BLOBS}
+    for number, line in enumerate(TRANSLATIONS.read_text().splitlines(), 1):
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split('\t')
+        if len(fields) != 3:
+            raise ValueError(f'{TRANSLATIONS}:{number}: expected three tab-separated columns')
+        blob, original, english = fields
+        if blob not in translations:
+            raise ValueError(f'{TRANSLATIONS}:{number}: unknown blob {blob}')
+        if not original or not english:
+            raise ValueError(f'{TRANSLATIONS}:{number}: empty column')
+        if original == english:
+            raise ValueError(f'{TRANSLATIONS}:{number}: translation is a no-op')
+        if original in translations[blob]:
+            raise ValueError(f'{TRANSLATIONS}:{number}: duplicate key for {blob}')
+        translations[blob][original] = english
+    return translations
+
+
+def blob_layouts(symbols):
+    """Rebuild every blob in order, translating whole strings and remapping offsets."""
+    translations = load_translations()
+    layouts = {}
+    used = set()
+    for name in BLOBS:
+        _, size, raw = symbols[name]
+        data = bytearray()
+        remap = {}
+        strings = {}
+        offset = 0
+        while offset < size:
+            end = raw.index(0, offset)
+            text = raw[offset:end]
+            key = text.decode('utf-8')
+            english = translations[name].get(key)
+            if english is not None:
+                used.add((name, key))
+                text = english.encode('utf-8')
+            remap[offset] = len(data)
+            strings[offset] = raw[offset:end]
+            data += text + b'\x00'
+            offset = end + 1
+        if offset != size:
+            raise ValueError(f'{name}: string walk ended at 0x{offset:x}, not 0x{size:x}')
+        layouts[name] = BlobLayout(name, bytes(data), remap, strings)
+    unused = [(blob, key) for blob, table in translations.items()
+              for key in table if (blob, key) not in used]
+    if unused:
+        raise ValueError(f'{TRANSLATIONS}: keys not present in their blob: {unused[:5]}')
+    return layouts
+
+
+def translated_rows(name, raw, layouts):
+    """Row bytes with every blob offset field remapped to the rebuilt blob."""
+    fields = BLOB_OFFSETS.get(name)
+    if not fields:
+        return raw
+    fmt = ROWS[name][1]
+    stride = struct.calcsize(fmt)
+    out = bytearray(raw)
+    for index, row in enumerate(struct.iter_unpack(fmt, raw)):
+        values = list(row)
+        for field, blob in fields:
+            old = values[field]
+            if old not in layouts[blob].remap:
+                raise ValueError(f'{name}[{index}] field {field}: 0x{old:x} is not a string start in {blob}')
+            values[field] = layouts[blob].remap[old]
+        struct.pack_into(fmt, out, index * stride, *values)
+    return bytes(out)
 
 
 def elf_tables(data):
@@ -159,7 +346,7 @@ def original_string(data, address):
     return None
 
 
-def generate(symbols):
+def generate(symbols, layouts):
     header = ['#ifndef LEONIDA_TABLES_H', '#define LEONIDA_TABLES_H',
               '#include "types.h"', '']
     source = ['/* Generated by tools/gen_tables.py; do not edit. */',
@@ -206,7 +393,7 @@ def generate(symbols):
         cname = name.replace('.', '_')
         header.append(f'extern const {ctype} {cname}[{count}];')
         source.append(f'const {ctype} {cname}[{count}] __attribute__((section(".table.{name}"), used)) = {{')
-        for row in struct.iter_unpack(fmt, raw):
+        for row in struct.iter_unpack(fmt, translated_rows(name, raw, layouts)):
             values = [(x.hex() if 'd' in fmt else float_literal(x)) if isinstance(x, float)
                       else (str(x) if x < 0 else f'0x{x:08x}u') for x in row]
             scalar = ctype in ('uint16_t', 'uint32_t', 'uint64_t', 'int32_t', 'float', 'double')
@@ -228,10 +415,10 @@ def generate(symbols):
             source.append('    "' + ''.join('\\%03o' % b for b in text) + '",')
         source.extend(['};', ''])
     for name in BLOBS:
-        addr, size, raw = symbols[name]
-        header.append(f'extern const char {name}[{size}];')
-        source.append(f'const char {name}[{size}] __attribute__((section(".table.{name}"), used)) =')
-        source.append(byte_literal(raw) + ';')
+        data = layouts[name].data
+        header.append(f'extern const char {name}[{len(data)}];')
+        source.append(f'const char {name}[{len(data)}] __attribute__((section(".table.{name}"), used)) =')
+        source.append(byte_literal(data) + ';')
         source.append('')
     addr, size, raw = symbols['kAnims']
     refs = table_strings(ELF.read_bytes(), symbols, 'kAnims')
@@ -299,7 +486,8 @@ def generate(symbols):
     source.extend(['};', ''])
     header.append('extern const MenuPage kPages[45];')
     for name in MENUS:
-        header.append(f'extern const MenuItem {name}[{symbols[name][1] // 56}];')
+        rows = symbols[name][1] // 56 + len(EXTENSIONS.get(name, ()))
+        header.append(f'extern const MenuItem {name}[{rows}];')
     for name in CHOICES:
         header.append(f'extern const char *const {name}[{symbols[name][1] // 8}];')
     header.extend(['', '#endif', ''])
@@ -312,13 +500,8 @@ def generate_menu(symbols):
     entsize, count = struct.unpack_from('<HH', data, 58)
     sections = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * entsize)
                 for i in range(count)]
-    relocations = {}
-    for sec in sections:
-        if sec[1] == 4:
-            for pos in range(sec[4], sec[4] + sec[5], sec[9]):
-                address, info, target = struct.unpack_from('<QQq', data, pos)
-                if info == 8:
-                    relocations[address] = target
+    relocations = relocation_map(data)
+    extra_pages = extension_pages(symbols, relocations)
     def literal(target):
         for sec in sections:
             if sec[1] != 8 and sec[3] <= target < sec[3] + sec[5]:
@@ -350,12 +533,15 @@ def generate_menu(symbols):
         out.extend(['};', ''])
     for name in MENUS:
         address, size, raw = symbols[name]
-        out.append(f'const MenuItem {name}[{size // 56}] __attribute__((section(".table.{name}"), used)) = {{')
+        extra = EXTENSIONS.get(name, ())
+        out.append(f'const MenuItem {name}[{size // 56 + len(extra)}] __attribute__((section(".table.{name}"), used)) = {{')
         for index, row in enumerate(struct.iter_unpack('<BBBBiQQiiiIQQ', raw)):
             values = [str(v) for v in row]
             for field, offset in ((5, 8), (6, 16), (11, 40), (12, 48)):
                 values[field] = target_expr(relocations.get(address + index * 56 + offset), offset)
             out.append('    {' + ', '.join(values) + '},')
+        for row in extra:
+            out.append('    ' + row + ',')
         out.extend(['};', ''])
     address, size, raw = symbols['kPages']
     out.append('const MenuPage kPages[45] __attribute__((section(".table.kPages"), used)) = {')
@@ -367,12 +553,12 @@ def generate_menu(symbols):
             ptr = next((name for name in MENUS if symbols[name][0] == target), None)
             if ptr is None:
                 raise ValueError(f'unresolved page pointer 0x{target:x}')
-        out.append(f'    {{ {ptr}, {count}u }},')
+        out.append(f'    {{ {ptr}, {count + extra_pages.get(index, 0)}u }},')
     out.extend(['};', ''])
     return '\n'.join(out)
 
 
-def generate_notes(symbols):
+def generate_notes(symbols, layouts):
     names = [name for name, (address, size, _) in symbols.items()
              if size and (0x1f1d0 <= address < 0x2f670 or 0x2f680 <= address < 0xbc000)]
     names.sort(key=lambda name: symbols[name][0])
@@ -451,6 +637,27 @@ def generate_notes(symbols):
                       f'- Address: `0x{addr:x}`; size: `0x{size:x}`; export: `{exported}`; type: `{ctype}`; count: {count}.',
                       f'- Fields: {fields}',
                       f'- Named references: {users}.', ''])
+    translations = load_translations()
+    if any(translations.values()):
+        lines.extend(['## Translations', '',
+                      'The original menu ships Polish text. `tools/translations_en.tsv` maps whole '
+                      'NUL-terminated blob strings to English; every table that indexes a blob has its '
+                      'offset fields remapped to the rebuilt blob, keeping the original blob ordering. '
+                      '`--verify` compares unchanged strings byte for byte and checks that every remapped '
+                      'offset resolves to the translation of the string it originally addressed.', ''])
+        for name in BLOBS:
+            layout = layouts[name]
+            lines.append(f'- `{name}`: {len(translations[name])} string(s) translated; '
+                         f'size 0x{symbols[name][1]:x} -> 0x{len(layout.data):x}.')
+        tables = ', '.join(f'`{name}`' for name in BLOB_OFFSETS)
+        lines.extend(['', f'Offset tables regenerated: {tables}.', ''])
+    if EXTENSIONS:
+        lines.extend(['## Menu extensions', '',
+                      'Rows appended by tools/gen_tables.py; they are not present in the original ELF and '
+                      '--verify skips exactly these slots.', ''])
+        for name, rows in EXTENSIONS.items():
+            lines.append(f'- `{name}`: {len(rows)} appended row(s); the owning kPages entry count grows to match.')
+        lines.append('')
     return '\n'.join(lines)
 
 
@@ -510,13 +717,16 @@ def check_relocations(original, object_data, symbols, table_names):
                 symname = strings[name_offset:strings.index(0, name_offset)].decode()
                 if symname in symbols:
                     actual[offset] = ('address', symbols[symname][0] + addend)
-                elif index < len(sections) and sections[index][1] != 8:
+                elif index and index < len(sections) and sections[index][1] != 8:
                     target_sec = sections[index]
                     start = target_sec[4] + value + addend
                     end = object_data.index(0, start, target_sec[4] + target_sec[5])
                     actual[offset] = ('string', object_data[start:end])
                 else:
                     actual[offset] = ('unresolved', symname)
+        if name in EXTENSIONS:
+            # Appended rows may add their own relocations; only the original rows are compared.
+            actual = {offset: value for offset, value in actual.items() if offset < symbols[name][1]}
         if actual.keys() != expected.keys():
             errors.append(f'{name}: relocation slots differ')
         for offset in actual.keys() & expected.keys():
@@ -575,7 +785,93 @@ def check_rel_pointer_strings(original, object_data, symbols):
     return errors
 
 
-def verify(symbols, generated):
+def compare_menu_table(name, actual, symbols, relocations):
+    """Byte comparison of a compiled menu table, skipping exactly the declared EXTENSIONS slots."""
+    errors = []
+    original = symbols[name][2]
+    if name in EXTENSIONS:
+        rows = 56 * len(EXTENSIONS[name])
+        if actual[:len(original)] != original:
+            errors.append(f'{name}: original rows differ')
+        if len(actual) != len(original) + rows:
+            errors.append(f'{name}: extension row count differs')
+        return errors
+    if name == 'kPages':
+        expected = bytearray(original)
+        for index, extra in extension_pages(symbols, relocations).items():
+            count = struct.unpack_from('<Q', original, index * 16 + 8)[0]
+            struct.pack_into('<Q', expected, index * 16 + 8, count + extra)
+        if actual != bytes(expected):
+            errors.append('kPages: bytes differ outside the declared page counts')
+        return errors
+    if actual != original:
+        errors.append(f'{name}: object bytes differ')
+    return errors
+
+
+def check_blob_rebuild(symbols, layouts):
+    """The rebuilt blob must be the original string sequence with exactly the declared swaps."""
+    errors = []
+    translations = load_translations()
+    for name in BLOBS:
+        _, size, raw = symbols[name]
+        pieces = []
+        offset = 0
+        while offset < size:
+            end = raw.index(0, offset)
+            key = raw[offset:end].decode('utf-8')
+            pieces.append(translations[name].get(key, key).encode('utf-8'))
+            offset = end + 1
+        if b'\x00'.join(pieces) + b'\x00' != layouts[name].data:
+            errors.append(f'{name}: rebuilt blob is not the original sequence with the declared translations')
+        if not translations[name]:
+            if any(layouts[name].remap[offset] != offset for offset in layouts[name].remap):
+                errors.append(f'{name}: offsets moved without translations')
+    return errors
+
+
+def check_translation_offsets(symbols, layouts, emitted):
+    """Every remapped offset must address the translation of the original string."""
+    errors = []
+    checked = 0
+    translations = load_translations()
+    for name, fields in BLOB_OFFSETS.items():
+        fmt = ROWS[name][1]
+        stride = struct.calcsize(fmt)
+        raw = symbols[name][2]
+        section = emitted[name]
+        for index, row in enumerate(struct.iter_unpack(fmt, raw)):
+            emitted_row = struct.unpack_from(fmt, section, index * stride)
+            for field, blob in fields:
+                old = row[field]
+                new = emitted_row[field]
+                layout = layouts[blob]
+                if new != layout.remap[old]:
+                    errors.append(f'{name}[{index}] field {field}: offset 0x{old:x} was not remapped')
+                    continue
+                key = layout.strings[old].decode('utf-8')
+                expected = translations[blob].get(key, key).encode('utf-8')
+                end = layout.data.index(0, new)
+                checked += 1
+                if layout.data[new:end] != expected:
+                    errors.append(f'{name}[{index}] field {field}: remapped offset does not resolve to the translated string')
+    return errors, checked
+
+
+def scan_polish(layouts):
+    """Remaining Polish text in the generated blobs (diacritics or Polish-only words)."""
+    hits = []
+    for name, layout in layouts.items():
+        for text in layout.data.split(b'\x00'):
+            if not text:
+                continue
+            decoded = text.decode('utf-8')
+            if any(ch in POLISH_DIACRITICS for ch in decoded) or POLISH_WORDS.search(decoded):
+                hits.append((name, decoded))
+    return hits
+
+
+def verify(symbols, layouts):
     errors = []
     pointers = ('kAnims', 'kImgDicts', 'kImgTex', 'gta6_blip_sprites', 'kWeather',
                 'kWheelType', 'kVehGroup', 'get_item.kShade', 'esp_skel_of.kSkip', 'kFxLists')
@@ -589,6 +885,7 @@ def verify(symbols, generated):
         encoded = b''.join(struct.pack(fmt, *row) for row in struct.iter_unpack(fmt, raw))
         if encoded != raw:
             errors.append(f'{name}: decoded values do not re-encode')
+    relocations = relocation_map(ELF.read_bytes())
     with tempfile.TemporaryDirectory() as tmp:
         obj = Path(tmp) / 'tables.o'
         subprocess.run([CLANG, '-target', 'x86_64-pc-freebsd12-elf', '-ffreestanding',
@@ -598,24 +895,40 @@ def verify(symbols, generated):
                         '-fno-builtin', '-std=gnu17', '-fPIC', '-O2', '-c',
                         '-I', str(SRC), str(SRC / 'tables/menu_pages.c'),
                         '-o', str(Path(tmp) / 'menu_pages.o')], check=True)
+        emitted = {}
         for name in (*ROWS, *BLOBS, 'kAnims', 'kImgDicts', 'kImgTex',
                      'gta6_blip_sprites', 'kWeather', 'kWheelType', 'kVehGroup',
                      'get_item.kShade', 'esp_skel_of.kSkip', 'kFxLists'):
             out = Path(tmp) / name
             subprocess.run([OBJCOPY, '--dump-section', f'.table.{name}={out}', str(obj)], check=True)
-            if out.read_bytes() != symbols[name][2]:
+            emitted[name] = out.read_bytes()
+            if name in BLOBS:
+                expected = layouts[name].data
+            else:
+                expected = translated_rows(name, symbols[name][2], layouts)
+            if emitted[name] != expected:
                 errors.append(f'{name}: object bytes differ')
+        errors.extend(check_blob_rebuild(symbols, layouts))
+        offset_errors, checked = check_translation_offsets(symbols, layouts, emitted)
+        errors.extend(offset_errors)
+        print(f'translation identity: {checked} blob offset(s) checked')
         for name in (*MENUS, *CHOICES, 'kPages'):
             out = Path(tmp) / name
             subprocess.run([OBJCOPY, '--dump-section', f'.table.{name}={out}', str(Path(tmp) / 'menu_pages.o')], check=True)
-            if out.read_bytes() != symbols[name][2]:
-                errors.append(f'{name}: object bytes differ')
+            errors.extend(compare_menu_table(name, out.read_bytes(), symbols, relocations))
         errors.extend(check_relocations(ELF.read_bytes(), obj.read_bytes(), symbols,
                                        ('kAnims', 'kImgDicts', 'kImgTex', 'gta6_blip_sprites',
                                         'kWeather', 'kWheelType', 'kVehGroup', 'get_item.kShade', 'esp_skel_of.kSkip', 'kFxLists')))
         errors.extend(check_relocations(ELF.read_bytes(), (Path(tmp) / 'menu_pages.o').read_bytes(),
                                        symbols, (*MENUS, *CHOICES, 'kPages')))
         errors.extend(check_rel_pointer_strings(ELF.read_bytes(), obj.read_bytes(), symbols))
+    translations = load_translations()
+    counts = ', '.join(f'{name} {len(translations[name])}' for name in BLOBS if translations[name]) or 'none'
+    print(f'translations: {counts}; {sum(len(v) for v in translations.values())} string(s) total')
+    leftovers = scan_polish(layouts)
+    if leftovers:
+        errors.extend(f'{name}: Polish text remains: {text!r}' for name, text in leftovers)
+    print(f'Polish scan: {len(leftovers)} remaining string(s)')
     print(f'{len(errors)} byte or relocation mismatches in {len(covered)} tables')
     for error in errors:
         print(error)
@@ -627,14 +940,15 @@ def main():
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args()
     symbols = elf_tables(ELF.read_bytes())
-    header, source = generate(symbols)
+    layouts = blob_layouts(symbols)
+    header, source = generate(symbols, layouts)
     (SRC / 'tables').mkdir(parents=True, exist_ok=True)
     (SRC / 'tables.h').write_text(header)
     (SRC / 'tables/decoded.c').write_text(source)
     (SRC / 'tables/menu_pages.c').write_text(generate_menu(symbols))
     NOTES.parent.mkdir(parents=True, exist_ok=True)
-    NOTES.write_text(generate_notes(symbols))
-    if args.verify and not verify(symbols, source):
+    NOTES.write_text(generate_notes(symbols, layouts))
+    if args.verify and not verify(symbols, layouts):
         raise SystemExit(1)
 
 

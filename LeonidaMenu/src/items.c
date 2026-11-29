@@ -436,7 +436,9 @@ int get_item(int page, int index, MenuItem* item, char* label)
 			*item = (MenuItem){.type = 6, .label = row->name};
 			break;
 		}
-		*item = (MenuItem){.type = 1, .page = 9, .label = label};
+		/* keep .arg = index: pad_enter's page-9 case copies it into g_imgDict */
+		item->type = 1;
+		item->page = 9;
 		char* end = append(label, row->name);
 		end = append(end, " (");
 		end = iapp(end, row->count);
@@ -465,7 +467,12 @@ int get_item(int page, int index, MenuItem* item, char* label)
 		                         : page == 14 ? &kSecretCats[index]
 		                                      : &kModelCats[index];
 		const char* blob = page == 12 ? kPlaceText : page == 14 ? kSecretText : kModelText;
-		*item = (MenuItem){.type = 1, .page = page + 1, .label = label};
+		/* Only type/page are rewritten here: the original keeps the row index in
+		 * item->arg (get_item's prelude stored it) because pad_enter() copies it into
+		 * g_placeCat / g_secretCat / g_modelCat. Re-initialising the whole item would
+		 * reset .arg to 0 and every category submenu would open the first category. */
+		item->type = 1;
+		item->page = (uint8_t)(page + 1);
 		char* end = append(label, cat_name(blob + row->text_offset, row->label_hash));
 		end = append(end, " (");
 		end = iapp(end, row->count);
@@ -518,7 +525,9 @@ int get_item(int page, int index, MenuItem* item, char* label)
 			*item = (MenuItem){.type = 5, .label = "No items", .text = ""};
 		break;
 	case 24: {
-		*item = (MenuItem){.type = 1, .page = 23, .label = label};
+		/* keep .arg = index: pad_enter's page-23 case copies it into g_wdSex */
+		item->type = 1;
+		item->page = 23;
 		char* end = append(label, kWdSex[index]);
 		end = append(end, " (");
 		end = iapp(end, g_wdN[index]);
@@ -565,7 +574,9 @@ int get_item(int page, int index, MenuItem* item, char* label)
 		break;
 	case 38: {
 		const VehicleClassRow* row = &kVehClass[index];
-		*item = (MenuItem){.type = 1, .page = 39, .label = label};
+		/* keep .arg = index: pad_enter's page-39 case copies it into g_vehClass */
+		item->type = 1;
+		item->page = 39;
 		char* end = append(label, kVehText + row->text_offset);
 		end = append(end, " (");
 		end = iapp(end, row->count);

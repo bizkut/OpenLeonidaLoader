@@ -547,3 +547,26 @@ Function-local ELF symbols are exported with dots replaced by underscores (excep
 - Address: `0xbb000`; size: `0xe`; export: `kIconW`; type: `uint16_t`; count: 7.
 - Fields: Icon width in pixels.
 - Named references: icon_put.
+
+## Translations
+
+The original menu ships Polish text. `tools/translations_en.tsv` maps whole NUL-terminated blob strings to English; every table that indexes a blob has its offset fields remapped to the rebuilt blob, keeping the original blob ordering. `--verify` compares unchanged strings byte for byte and checks that every remapped offset resolves to the translation of the string it originally addressed.
+
+- `kWdText`: 0 string(s) translated; size 0x3084 -> 0x3084.
+- `kWdNameText`: 0 string(s) translated; size 0x21948 -> 0x21948.
+- `kPlaceText`: 9 string(s) translated; size 0x8cf6 -> 0x8cfa.
+- `kSecretText`: 217 string(s) translated; size 0x4fc3 -> 0x4ec4.
+- `kVehText`: 0 string(s) translated; size 0x312 -> 0x312.
+- `kModelText`: 562 string(s) translated; size 0x82a2 -> 0x81dc.
+- `kVehCatNames`: 0 string(s) translated; size 0x556 -> 0x556.
+- `kPostFxText`: 0 string(s) translated; size 0x20a6 -> 0x20a6.
+- `kOutfitNameText`: 0 string(s) translated; size 0x4a5b -> 0x4a5b.
+
+Offset tables regenerated: `kPlaces`, `kSecrets`, `kWdWords`, `kWdNames`, `kOutfitNames`, `kModels`, `kPlaceCats`, `kSecretCats`, `kModelCats`, `kVehClass`, `kVeh`, `kVehCat`, `kWdCats`, `kPostFxA`, `kPostFxB`, `kPostFxC`, `kWdGroupOff`.
+
+## Menu extensions
+
+Rows appended by tools/gen_tables.py; they are not present in the original ELF and --verify skips exactly these slots.
+
+- `kPlayer`: 1 appended row(s); the owning kPages entry count grows to match.
+- `kPostFx`: 5 appended row(s); the owning kPages entry count grows to match.

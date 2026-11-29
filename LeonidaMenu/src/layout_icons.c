@@ -3,10 +3,6 @@
 #include "runtime.h"
 #include "tables.h"
 
-/* A ColorTransform object handle before the game creates it: all-ones head,
-   zero tail (the original stores this same constant into both slots). */
-static const UiValue kOpaqueValue = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT32_MAX, UINT32_MAX, 0, 0};
-
 /* Inlined value initialization shared by the original routines. */
 static UiValue empty_value(void)
 {
@@ -95,8 +91,10 @@ void icons_style(void* ui)
 		if (!color->type) {
 			UiValue args[8];
 			color_args(args, icons_style_tint[i].values);
-			*color = kOpaqueValue;
-			*transform = kOpaqueValue;
+			/* original 0x1657c-0x1658b: both slots get the empty value {-1, -1, 0, 0 | 0, 0} (vpcmpeqd xmm,
+			   upper half zero). A non-empty head makes the game release a bogus object and crash. */
+			*color = empty_value();
+			*transform = empty_value();
 			if (!create(ui, color, "flash.geom.ColorTransform", args, 8)) continue;
 			*transform = empty_value();
 			if (!((UiMemberFn)(uintptr_t)GAME_UI_GET_MEMBER)(ui, group->value, "transform", transform, 0, 0)) continue;
@@ -133,7 +131,7 @@ uint64_t pm_init(void* ui)
 		double tint[8] = {pm_init_tint[i].r, pm_init_tint[i].g, pm_init_tint[i].b, 1, 0, 0, 0, 0};
 		UiValue args[8];
 		color_args(args, tint);
-		colors[i] = (UiValue){UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT32_MAX, UINT32_MAX, 0, 0};
+		colors[i] = empty_value();
 		transforms[i] = colors[i];
 		if (create(ui, &colors[i], "flash.geom.ColorTransform", args, 8)) {
 			transforms[i] = empty_value();

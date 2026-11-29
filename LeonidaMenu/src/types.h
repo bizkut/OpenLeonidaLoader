@@ -32,7 +32,8 @@ typedef struct ControlBlock {
 	uintptr_t probe_trigger;
 	uintptr_t hud;
 	uint32_t pad_status;
-	uint8_t reserved_10c[0x220 - 0x10c];
+	uint32_t visual_magic; /* LEONIDA_VISUAL_MAGIC once the patch pages were unlocked (visual.c) */
+	uint8_t reserved_110[0x220 - 0x110];
 } ControlBlock;
 _Static_assert(sizeof(ControlBlock) == 0x220, "control block size");
 _Static_assert(offsetof(ControlBlock, probe_args) == 0x50, "probe arguments");
@@ -40,6 +41,7 @@ _Static_assert(offsetof(ControlBlock, probe_result) == 0xd0, "probe result");
 _Static_assert(offsetof(ControlBlock, probe_trigger) == 0xf8, "probe trigger");
 _Static_assert(offsetof(ControlBlock, hud) == 0x100, "HUD pointer");
 _Static_assert(offsetof(ControlBlock, pad_status) == 0x108, "pad status");
+_Static_assert(offsetof(ControlBlock, visual_magic) == 0x10c, "visual patch flag");
 
 typedef struct MenuItem {
 	uint8_t type, page, action, flags;
