@@ -34,7 +34,10 @@ build/menu_syms.h: $(MENU_ELF)
 LeonidaLoader.elf: source/main.c source/menu_blob.S build/menu_syms.h $(MENU_ELF)
 	$(CC) $(CFLAGS) -DMENU_ELF='"$(abspath $(MENU_ELF))"' -o $@ source/main.c source/menu_blob.S -lkernel_sys
 
+LeonidaAutoload.elf: source/main.c source/menu_blob.S build/menu_syms.h $(MENU_ELF)
+	$(CC) $(CFLAGS) -DLEONIDA_AUTOLOAD -DMENU_ELF='"$(abspath $(MENU_ELF))"' -o $@ source/main.c source/menu_blob.S -lkernel_sys
+
 clean:
-	rm -rf build LeonidaLoader.elf
+	rm -rf build LeonidaLoader.elf LeonidaAutoload.elf
 
 .PHONY: all clean
