@@ -14,6 +14,7 @@
 #include <ps5/kernel.h>
 
 #include <elf.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,6 +22,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/user.h>
 #include <netinet/in.h>
@@ -107,7 +109,10 @@ static bool send_all(const void *buf, int len)
 	const uint8_t *p = buf;
 	while (len) {
 		int n = (int)write(g_sock, p, len);
-		if (n <= 0) return false;
+		if (n <= 0) {
+			shutdown(g_sock, SHUT_RDWR);
+			return false;
+		}
 		len -= n;
 		p += n;
 	}
@@ -119,7 +124,10 @@ static bool recv_all(void *buf, int len)
 	uint8_t *p = buf;
 	while (len) {
 		int n = (int)read(g_sock, p, len);
-		if (n <= 0) return false;
+		if (n <= 0) {
+			shutdown(g_sock, SHUT_RDWR);
+			return false;
+		}
 		len -= n;
 		p += n;
 	}
@@ -145,12 +153,10 @@ static int dbg_status(void)
 }
 
 // 0x9a80
-static void dbg_read(int pid, uint64_t addr, void *buf, int len)
+static bool dbg_read(int pid, uint64_t addr, void *buf, int len)
 {
 	struct cmd_proc_rw_packet rp = {pid, addr, len};
-	if (!send_cmd(CMD_PROC_READ, &rp, sizeof(rp))) return;
-	if (!recv_status_ok()) return;
-	recv_all(buf, len);
+	return send_cmd(CMD_PROC_READ, &rp, sizeof(rp)) && recv_status_ok() && recv_all(buf, len);
 }
 
 // 0x9630
@@ -217,7 +223,7 @@ static uint64_t find_hud(void)
 	uint32_t count = 0;
 	dbg_read(PID, list + 0x1c, &count, sizeof(count));
 	uint64_t entries = rd64(list + 0x20);
-	if (!count) return 0;
+	if (!count || !entries) return 0;
 
 	uint32_t best = 0;
 	uint64_t hud = 0;
@@ -229,7 +235,7 @@ static uint64_t find_hud(void)
 		uint64_t info = rd64(desc + 0x48);
 		if (!info) continue;
 		char name[0x80];
-		dbg_read(PID, rd64(info + 0x68), name, sizeof(name));
+		if (!dbg_read(PID, rd64(info + 0x68), name, sizeof(name))) continue;
 		name[sizeof(name) - 1] = 0;
 		if (!strstr(name, ",824569,")) continue;
 
@@ -245,6 +251,23 @@ static uint64_t find_hud(void)
 }
 
 /* inlined into main @ 0x8820..0x89c4: pid of the (last) process named eboot.bin, or -1 */
+#ifdef LEONIDA_AUTOLOAD
+#define GTA_TITLE "PPSA38500"
+#define AUTOLOAD_LOCK_PORT 47992
+
+int sceKernelGetAppInfo(pid_t pid, void *info);
+
+static bool is_gta(pid_t pid)
+{
+	unsigned char info[0x100] = {0};
+	if (sceKernelGetAppInfo(pid, info) != 0) return false;
+
+	for (size_t i = 0; i + sizeof(GTA_TITLE) - 1 <= sizeof(info); ++i)
+		if (memcmp(info + i, GTA_TITLE, sizeof(GTA_TITLE) - 1) == 0) return true;
+	return false;
+}
+#endif
+
 static int find_eboot_pid(void)
 {
 	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
@@ -261,7 +284,16 @@ static int find_eboot_pid(void)
 		struct kinfo_proc *kp = (struct kinfo_proc *)(buf + off);
 		int size = kp->ki_structsize;
 		if (size < (int)sizeof(struct kinfo_proc)) break;
-		if (!strcmp(kp->ki_comm, "eboot.bin")) pid = kp->ki_pid;
+		if (!strcmp(kp->ki_comm, "eboot.bin")) {
+#ifdef LEONIDA_AUTOLOAD
+			if (is_gta(kp->ki_pid)) {
+				pid = kp->ki_pid;
+				break;
+			}
+#else
+			pid = kp->ki_pid;
+#endif
+		}
 		off += size;
 		if (off + sizeof(struct kinfo_proc) > len) break;
 	}
@@ -300,26 +332,50 @@ static void put64(uint64_t addr, uint64_t v)
 	dbg_write(PID, addr, &v, sizeof(v));
 }
 
-// 0x8820
-int main(void)
+static void disconnect_debug(void)
+{
+	if (g_sock >= 0) close(g_sock);
+	g_sock = -1;
+}
+
+static bool connect_debug(void)
+{
+	g_sock = socket(AF_INET, SOCK_STREAM, 0);
+	if (g_sock < 0) return false;
+
+	const struct timeval timeout = { .tv_sec = 2 };
+	struct sockaddr_in address = {
+		.sin_family = AF_INET,
+		.sin_port = htons(PS5DEBUG_PORT),
+		.sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+	};
+	if (setsockopt(g_sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
+		setsockopt(g_sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0 ||
+		connect(g_sock, (struct sockaddr *)&address, sizeof(address)) != 0) {
+		disconnect_debug();
+		return false;
+	}
+	return true;
+}
+
+#ifdef LEONIDA_AUTOLOAD
+static bool read_game_hooks(uint8_t script_call[5], int32_t *displacement)
+{
+	const uint64_t script_site = GAME_PLAYER_PED_ID + 0x2b;
+	if (!dbg_read(PID, script_site, script_call, 5)) return false;
+
+	memcpy(displacement, script_call + 1, sizeof(*displacement));
+	return script_call[0] == 0xe8 &&
+		   (int64_t)script_site + 5 + *displacement == GAME_NATIVE_LOCK &&
+		   rd64(GAME_ONACQUIRE_SLOT) == GAME_ONACQUIRE_ORIG &&
+		   rd64(GAME_PAD_CALLBACK_SLOT) != 0;
+}
+#endif
+
+static int install_menu(uint64_t ready_hud)
 {
 	char msg[0x100];
 
-	PID = find_eboot_pid();
-	if (PID < 0) {
-		LOG("game not running");
-		return 1;
-	}
-
-	g_sock = socket(AF_INET, SOCK_STREAM, 0);
-	struct sockaddr_in sa = {0};
-	sa.sin_family = AF_INET;
-	sa.sin_port = htons(PS5DEBUG_PORT);
-	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	if (g_sock < 0 || connect(g_sock, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
-		LOG("ps5debug not reachable on 744 - load ps5debug first");
-		return 2;
-	}
 	snprintf(msg, sizeof(msg), "pid %d, ps5debug ok", PID);
 	LOG(msg);
 
@@ -327,6 +383,15 @@ int main(void)
 		LOG("menu already loaded - restart the game");
 		return 0;
 	}
+
+#ifdef LEONIDA_AUTOLOAD
+	uint8_t original_call[5];
+	int32_t original_displacement;
+	if (!read_game_hooks(original_call, &original_displacement)) {
+		LOG("autoload: game hook sites changed before install");
+		return 6;
+	}
+#endif
 
 	intptr_t fn_usleep = resolve("1jfXLRVzisc");          /* sceKernelUsleep */
 	intptr_t fn_gettimeofday = resolve("ejekcaNQNq0");    /* sceKernelGettimeofday */
@@ -393,7 +458,7 @@ int main(void)
 
 	put64(CTRL_ADDR + 0x800, ext);
 
-	uint64_t hud = find_hud();
+	uint64_t hud = ready_hud ? ready_hud : find_hud();
 	snprintf(msg, sizeof(msg), "hud 0x%lx", hud);
 	LOG(msg);
 
@@ -446,3 +511,70 @@ int main(void)
 	LOG("menu installed: L3 + Square");
 	return 0;
 }
+
+#ifdef LEONIDA_AUTOLOAD
+int main(void)
+{
+	const int lock = socket(AF_INET, SOCK_DGRAM, 0);
+	const struct sockaddr_in address = {
+		.sin_family = AF_INET,
+		.sin_port = htons(AUTOLOAD_LOCK_PORT),
+		.sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+	};
+	if (lock < 0 || bind(lock, (const struct sockaddr *)&address, sizeof(address)) != 0)
+		return 1;
+
+	signal(SIGPIPE, SIG_IGN);
+	LOG("autoload: waiting for PPSA38500 and the in-game HUD");
+
+	int observed_pid = -1;
+	bool handled = false;
+	uint64_t recent_hud = 0;
+	for (;;) {
+		PID = find_eboot_pid();
+		if (PID != observed_pid) {
+			observed_pid = PID;
+			handled = false;
+			recent_hud = 0;
+		}
+
+		if (PID > 0 && !handled && connect_debug()) {
+			if (rd64(CTRL_ADDR) == CTRL_MAGIC) {
+				handled = true;
+			} else {
+				uint8_t call[5];
+				int32_t displacement;
+				uint64_t hud = read_game_hooks(call, &displacement) ? find_hud() : 0;
+				if (hud && hud == recent_hud) {
+					handled = true;
+					if (install_menu(hud) != 0)
+						LOG("autoload: install failed; will wait for the next GTA VI launch");
+				}
+				recent_hud = hud;
+			}
+			disconnect_debug();
+		} else {
+			recent_hud = 0;
+		}
+		sleep(2);
+	}
+}
+#else
+int main(void)
+{
+	PID = find_eboot_pid();
+	if (PID < 0) {
+		LOG("game not running");
+		return 1;
+	}
+
+	signal(SIGPIPE, SIG_IGN);
+	if (!connect_debug()) {
+		LOG("ps5debug not reachable on 744 - load ps5debug first");
+		return 2;
+	}
+	int status = install_menu(0);
+	disconnect_debug();
+	return status;
+}
+#endif

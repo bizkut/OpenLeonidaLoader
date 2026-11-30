@@ -32,6 +32,12 @@ The menu (open/close with **L3 + Square**) has these pages: Debug, Teleport, Pla
 - GTA VI **PPSA38500 01.002.001**. Every game address is for this version only; other versions will crash.
 - Send `LeonidaLoader/LeonidaLoader.elf` after the game has loaded into the world. The loader refuses a second install ("menu already loaded"), so restart the game before reloading it.
 
+## Optional autoload
+
+Build `LeonidaAutoload.elf` and add it to Payload Manager's startup sequence after `ps5debug-NG`. The loader waits for `PPSA38500`, checks the supported game hook sites, and waits for the in-game HUD before attaching. It stays active for subsequent GTA VI launches and skips a game process where the menu is already installed. Press **L3 + Square** after loading into the world.
+
+Use the autoload build by itself in the startup sequence. Stop the autoload payload to prevent future attaches. The current game's menu stays loaded until GTA VI exits.
+
 ## Layout
 
 ```
@@ -76,6 +82,8 @@ python3 tools/gen_tables.py --verify   # const tables vs the original: byte + re
 # loader: needs ps5-payload-sdk, and an llvm-config whose --bindir has clang and ld.lld
 # (llvm@22 + lld@22 symlinked into one dir)
 make -C LeonidaLoader PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk LLVM_CONFIG=/path/to/llvm-config
+# optional startup build
+make -C LeonidaLoader LeonidaAutoload.elf PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk LLVM_CONFIG=/path/to/llvm-config
 # embeds ../LeonidaMenu/LeonidaMenu.elf; MENU_ELF=../raw/LeonidaMenu.elf embeds the original menu instead
 ```
 
