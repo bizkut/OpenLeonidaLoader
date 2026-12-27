@@ -12,6 +12,7 @@ MENU_ELF ?= ../LeonidaMenu/LeonidaMenu.elf
 # The visual-patch site table is shared with the menu (LeonidaMenu/src/visual_sites.h); the loader
 # unlocks the pages it names.  Out-of-tree builds pass LEONIDA_SRC=<checkout>/LeonidaMenu/src.
 LEONIDA_SRC ?= ../LeonidaMenu/src
+GEN_RELOCS ?= $(LEONIDA_SRC)/../../tools/gen_relocs.py
 
 CFLAGS := -std=gnu17 -O2 -Wall -Ibuild -I"$(LEONIDA_SRC)"
 
@@ -31,7 +32,12 @@ build/menu_syms.h: $(MENU_ELF)
 	       echo "#define MENU_SYM_$$s 0x$${v}ul"; \
 	   done; } > $@
 
-LeonidaLoader.elf: source/main.c source/menu_blob.S build/menu_syms.h $(MENU_ELF)
+# Game addresses inside the menu image, moved to the real game base by the loader.
+build/menu_relocs.h: $(MENU_ELF) $(GEN_RELOCS) $(LEONIDA_SRC)/offsets.h $(LEONIDA_SRC)/natives.h
+	@mkdir -p build
+	python3 $(GEN_RELOCS) $(MENU_ELF) "$(LEONIDA_SRC)" $@
+
+LeonidaLoader.elf: source/main.c source/menu_blob.S build/menu_syms.h build/menu_relocs.h $(MENU_ELF)
 	$(CC) $(CFLAGS) -DMENU_ELF='"$(abspath $(MENU_ELF))"' -o $@ source/main.c source/menu_blob.S -lkernel_sys
 
 clean:
